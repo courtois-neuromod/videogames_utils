@@ -89,6 +89,8 @@ FAMILIES: Dict[str, dict] = {
                     "Qualifiers": ("enemy_type",)},
     "EnemyDefeated": {"Description": "The player defeats an enemy.",
                       "Qualifiers": ("method", "enemy_type")},
+    "EnemyHit": {"Description": "The player strikes an enemy that stays in play.",
+                 "Qualifiers": ("enemy_type",)},
     "EnemyOnScreen": {"Description": "An enemy is visible on screen.",
                       "Qualifiers": ("enemy_type",)},
     "ItemCollected": {"Description": "The player picks up an item.",

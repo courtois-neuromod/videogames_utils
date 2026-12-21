@@ -73,6 +73,8 @@ def find_tracks(
     debounce: int = DEFAULT_DEBOUNCE,
     min_frames: int = DEFAULT_MIN_FRAMES,
     keep: Optional[Callable[[int], bool]] = None,
+    split_on_id_change: bool = False,
+    split_at: Optional[Callable[[int, int], bool]] = None,
 ) -> List[Track]:
     """Build tracks from per-frame, per-slot visibility.
 
@@ -82,10 +84,18 @@ def find_tracks(
         visible: ``visible(slot, frame)`` -> is this slot showing an object on screen?
         type_id: ``type_id(slot, frame)`` -> the object id in this slot on this frame.
         debounce: Merge two runs in the same slot separated by at most this many
-            invisible frames, provided the type is unchanged.
+            invisible frames. The type is compared only with ``split_on_id_change``.
         min_frames: Drop tracks shorter than this.
         keep: Optional filter on the track's type id; tracks whose id fails it are
             dropped (used to exclude spawners, platforms and scenery).
+        split_on_id_change: End a track when the id of its slot changes and start a new
+            one on that frame. Without it a track keeps the id it started with for as
+            long as the slot stays visible, so an object that takes over the slot of
+            another (or an enemy that turns into another, such as a Paratroopa losing
+            its wings) is counted under the first one's id.
+        split_at: ``split_at(slot, frame)`` -> does another object take the slot on this
+            frame? Ends the track and starts a new one there, for a slot that is reused
+            for an object of the same id without being freed in between.
 
     Returns:
         Tracks sorted by onset frame.
@@ -98,6 +108,11 @@ def find_tracks(
         for frame in range(n_frames):
             if visible(slot, frame):
                 tid = type_id(slot, frame)
+                if current is not None and (
+                        (split_on_id_change and tid != current.type_id)
+                        or (split_at is not None and split_at(slot, frame))):
+                    tracks.append(current)
+                    current = None
                 if current is None:
                     current = Track(slot, tid, frame, frame, [tid])
                 else:
@@ -153,55 +168,3 @@ def counter_series(
     if prev_count is not None and n_frames:
         spans.append((start, n_frames - 1, prev_count))
     return spans
-
-
-def merge_across_slots(tracks: Sequence[Track],
-                       position: Callable[[int, int], Optional[int]],
-                       max_gap: int = 3,
-                       max_distance: int = 8) -> List[Track]:
-    """Merge tracks that are the same object handed between RAM slots.
-
-    Two tracks merge when the later one starts within ``max_gap`` frames of the earlier
-    one ending, they carry the same type id, and their world positions at the handover
-    are within ``max_distance`` pixels.
-
-    Only meaningful for games with per-slot coordinates (mario, mario3). Measured at
-    ~0.7% of appearances in mario, so this is a refinement rather than a load-bearing
-    step; mariostars omits it entirely.
-    """
-    remaining = sorted(tracks, key=lambda t: (t.frame_start, t.slot))
-    merged: List[Track] = []
-    consumed = set()
-
-    for i, track in enumerate(remaining):
-        if i in consumed:
-            continue
-        current = track
-        changed = True
-        while changed:
-            changed = False
-            for j in range(i + 1, len(remaining)):
-                if j in consumed:
-                    continue
-                other = remaining[j]
-                if other.slot == current.slot:
-                    continue
-                if not (0 <= other.frame_start - current.frame_stop <= max_gap):
-                    continue
-                if other.type_id != current.type_ids[-1]:
-                    continue
-                a = position(current.slot, current.frame_stop)
-                b = position(other.slot, other.frame_start)
-                if a is None or b is None or abs(a - b) > max_distance:
-                    continue
-                current.frame_stop = other.frame_stop
-                for tid in other.type_ids:
-                    if tid != current.type_ids[-1]:
-                        current.type_ids.append(tid)
-                current.ended_defeated = other.ended_defeated
-                consumed.add(j)
-                changed = True
-        merged.append(current)
-
-    merged.sort(key=lambda t: (t.frame_start, t.slot))
-    return merged

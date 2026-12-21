@@ -41,8 +41,16 @@ class Game:
             the game may emit.
         generate: ``generate(repvars, outcome=..., stim_file=...)`` returns the events of
             one repetition, with onsets relative to its start.
+        context: ``context(dataset_dir, stim_file, previous_stim)`` returns extra keyword
+            arguments for ``generate``, for a game whose events depend on more than the
+            repetition itself, e.g. on how the repetition played just before it in the
+            run (``previous_stim``, None for the first of a run) ended. It is called
+            when the annotated events are made, so it can read the summaries; the
+            summary itself is made from the events ``generate`` returns without it.
+            None if ``generate`` needs nothing more.
         outcome: ``outcome(repvars)`` returns how a repetition ended (``cleared``,
-            ``failed/...``, ...), stored as ``Outcome`` in its ``_summary.json``.
+            ``failed`` or ``interrupted``), stored as ``Outcome`` in its
+            ``_summary.json``.
         summary: ``summary(repvars, events)`` returns the game's own fields of a
             repetition's ``_summary.json`` (UpperCamelCase), from its variables and the
             events ``generate`` makes of them. The common fields are added by
@@ -62,10 +70,16 @@ class Game:
         state_timers: ``(RAM variable, trial_type)`` pairs whose non-zero runs are the
             overlay ``PlayerState/*`` rows.
         coin_var: RAM variable counting coins, or None if the game has no coins.
+        lives_var: RAM variable counting lives, whose increases are the ``LifeGained``
+            rows, or None if the game's ``LifeGained`` rule is another one (the game
+            then checks it in ``check_repetition``).
         check_repetition: Extra game-specific RAM invariants, called as
             ``check_repetition(events, repvars, summary, path, report)``.
         completion_miss: Severity and explanation of a cleared repetition without
             ``LevelCompleted``, for games where it can legitimately happen.
+        completion_lead: Frames by which ``LevelCompleted`` may come before its
+            ``Screen/LevelEnd``: 0 when the event starts the closing sequence, more when
+            the player keeps control after it (the last hit on a boss).
         reference: Markdown reference for this game: how each event is read from the RAM
             and how it was validated. Embedded in the dataset README and in the combined
             reference (:mod:`.reference`), under a heading per game; use ``###`` and lower.
@@ -96,6 +110,7 @@ class Game:
     vocabulary: Sequence
     generate: Callable
     outcome: Callable
+    context: Optional[Callable] = None
     summary: Optional[Callable] = None
     phases: Optional[Callable] = None
     scenario: Optional[Callable] = None
@@ -104,8 +119,10 @@ class Game:
     form_var: Optional[str] = None
     state_timers: Sequence[Tuple[str, str]] = ()
     coin_var: Optional[str] = None
+    lives_var: Optional[str] = "lives"
     check_repetition: Optional[Callable] = None
     completion_miss: Optional[Tuple[str, str]] = None
+    completion_lead: int = 0
     reference: str = ""
     not_emitted: Mapping[str, str] = field(default_factory=dict)
     families: Mapping[str, dict] = field(default_factory=dict)

@@ -164,13 +164,13 @@ Not events, but recorded per repetition in `gamelogs/*_summary.json` under `Outc
 
 | Label | Meaning |
 |---|---|
-| `cleared` | The level was finished. |
-| `failed/killed` | The final death was caused by contact. |
-| `failed/fall` | The final death was a fall off the screen. |
-| `failed/timeout` | The timer ran out. |
-| `incomplete/warp` | The player left through a warp zone. |
-| `incomplete/interrupted` | The recording stopped mid-level. |
+| `cleared` | The player left the level alive: by its end, or by a warp. |
+| `failed` | The repetition ended on the loss of a life: the last one, where a repetition spans several. |
+| `interrupted` | The recording stopped in the middle of play. |
 
+The label says how the repetition ended, not why. The cause of a failure is the last
+`PlayerDied/*` event of the repetition, and a warp exit has a `LevelExited/Warp` event
+instead of `LevelCompleted`.
 How each game decides it is given in its section below.
 
 ### Validation

@@ -64,8 +64,10 @@ def annotate_run(events_path: str, dataset_dir: str, game: Game) -> pd.DataFrame
 
     frames: List[pd.DataFrame] = []
 
+    previous_stim = None      # the repetition played just before in the run
     for _, rep in reps.iterrows():
         stim = rep.get("stim_file")
+        before, previous_stim = previous_stim, stim
         # The repetition was played but its .bk2 was lost: keep its container row, with
         # the onset the task logged, so the run's timeline stays complete. Its duration
         # is that of the .bk2, so it is unknown.
@@ -103,9 +105,12 @@ def annotate_run(events_path: str, dataset_dir: str, game: Game) -> pd.DataFrame
         # Only the container row carries stim_file; the repetition's phase and indices
         # live in its _summary.json rather than being repeated on every event row.
         defaults = {}
+        # What the game's generator needs to know beyond this repetition, if anything.
+        context = (game.context(dataset_dir, stim, before)
+                   if game.context is not None else {})
 
         rep_events = game.generate(repvars, outcome=summary.get("Outcome"), stim_file=stim,
-                                   **defaults)
+                                   **defaults, **context)
         if not rep_events.empty:
             # Onsets come relative to the repetition, which is where each event sits in
             # the repetition's replay video; the run's timeline adds the repetition onset.
