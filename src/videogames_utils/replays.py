@@ -79,6 +79,10 @@ def collect_repetitions(dataset_dir: str) -> pd.DataFrame:
     ``.bk2`` is missing (``stim_file`` is not a ``.bk2``), which are then left out of the
     DataFrame. A missing repetition's level is the ``.bk2`` level that goes with its
     events.tsv ``level`` in the repetitions that have one.
+
+    They also count the repetitions of ``code/removed_repetitions.tsv``, if the dataset
+    has one: repetitions the subject played in a run that was later removed from the
+    dataset (see :func:`removed_repetitions`).
     """
     rows = []
     for root, _, files in sorted(os.walk(dataset_dir)):
@@ -118,12 +122,44 @@ def collect_repetitions(dataset_dir: str) -> pd.DataFrame:
     reps = pd.DataFrame(rows, columns=columns)
     present = reps["bk2_file"].notna()
     _level_missing(reps, present)
-    reps = reps.sort_values(["subject", "session", "run", "idx_in_run"])
+    removed = removed_repetitions(dataset_dir)
+    if len(removed):
+        # Before the rows of the events files, so that a removed repetition comes first
+        # where a run that was kept has one at the same position (the sorts are stable).
+        reps = pd.concat([removed.reindex(columns=columns), reps], ignore_index=True)
+    reps = reps.sort_values(["subject", "session", "run", "idx_in_run"], kind="stable")
     reps["global_idx"] = reps.groupby("subject").cumcount()
-    reps = reps.sort_values(["subject", "level", "session", "run", "idx_in_run"])
+    reps = reps.sort_values(["subject", "level", "session", "run", "idx_in_run"],
+                            kind="stable")
     reps["level_idx"] = reps.groupby(["subject", "level"]).cumcount()
     reps = reps[reps["bk2_file"].notna()]
     return reps.sort_values(["subject", "global_idx"]).reset_index(drop=True)
+
+
+#: The table of a dataset's removed repetitions, relative to the dataset root.
+REMOVED_REPETITIONS = op.join("code", "removed_repetitions.tsv")
+
+
+def removed_repetitions(dataset_dir: str) -> pd.DataFrame:
+    """The repetitions played in runs that are no longer in the dataset.
+
+    Read from ``code/removed_repetitions.tsv``: one row per repetition, with ``subject``,
+    ``session`` and ``run`` (BIDS labels, ``sub-01``), ``idx_in_run`` (its position in
+    the run, from 0) and ``level`` (the ``level-`` entity its ``.bk2`` had). They count
+    in ``IndexGlobal`` and ``IndexLevel`` like a repetition whose ``.bk2`` is missing.
+    An empty DataFrame if the dataset has no such table.
+    """
+    columns = ["subject", "session", "run", "idx_in_run", "level"]
+    path = op.join(dataset_dir, REMOVED_REPETITIONS)
+    if not op.exists(path):
+        return pd.DataFrame(columns=columns)
+    table = pd.read_table(path, dtype=str, comment="#")
+    missing = [c for c in columns if c not in table]
+    if missing:
+        raise ValueError(f"{path}: missing column(s) {', '.join(missing)}")
+    table = table[columns].copy()
+    table["idx_in_run"] = table["idx_in_run"].astype(int)
+    return table
 
 
 def _level_missing(reps: pd.DataFrame, present: pd.Series) -> None:

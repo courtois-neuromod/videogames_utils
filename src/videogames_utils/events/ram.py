@@ -48,11 +48,12 @@ class Candidate:
 
 
 def candidate_array(prefix: str, base: int, count: int, dtype: str, symbol: str,
-                    note: str = ""):
-    """Expand a contiguous RAM array into one Candidate per slot."""
+                    note: str = "", first: int = 0):
+    """Expand a contiguous RAM array into one Candidate per slot, from slot ``first`` (for
+    an array whose first slots are already in the table)."""
     return [
         Candidate(f"{prefix}_{i}", base + i, dtype, f"{symbol}[{i}]", note)
-        for i in range(count)
+        for i in range(first, count)
     ]
 
 

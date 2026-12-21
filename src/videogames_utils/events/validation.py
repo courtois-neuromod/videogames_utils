@@ -264,8 +264,8 @@ def check_invariants(events: pd.DataFrame, repvars: dict, game: Game, summary: d
                        f"counter says {expected}, events say {got}")
 
     # --- lives -------------------------------------------------------------------
-    if "lives" in repvars:
-        gained = _diff_increases(repvars["lives"])
+    if game.lives_var and game.lives_var in repvars:
+        gained = _diff_increases(repvars[game.lives_var])
         got = counts.get("LifeGained", 0)
         if gained != got:
             report.add("V1", "LifeGained disagrees with the lives counter", path,
@@ -275,36 +275,17 @@ def check_invariants(events: pd.DataFrame, repvars: dict, game: Game, summary: d
     completed = counts.get("LevelCompleted", 0)
     if completed > 1:
         report.add("V1", "more than one LevelCompleted", path, f"{completed} events")
-    outcome = (summary or {}).get("Outcome")
-    warped = counts.get("LevelExited/Warp", 0)
-    if outcome and game.completion_miss:
-        # The game's completion signal can legitimately be missing from a cleared
-        # repetition, e.g. when the recording stops before it.
-        severity, reason = game.completion_miss
-        if outcome == "cleared" and not completed:
-            report.add("V1", "cleared repetition without LevelCompleted", path,
-                       reason, severity)
-        if outcome.startswith("failed") and completed:
-            report.add("V1", "failed repetition with LevelCompleted", path,
-                       f"outcome={outcome}, {completed} events")
-    elif outcome:
-        if outcome == "cleared" and completed != 1:
-            if warped:
-                # A repetition that warped out may be labelled "cleared" by a summary
-                # outcome that cannot tell the warp from the end of the level (SMB1's
-                # `jump_airborne == 3` is the flagpole slide AND the vine climb). The
-                # events are right; the summary is not.
-                report.add("V1", "summary says cleared but the repetition warped out",
-                           path,
-                           f"outcome={outcome}, LevelExited/Warp present, "
-                           "no flagpole -- the shipped Outcome is unreliable here",
-                           "warning")
-            else:
-                report.add("V1", "cleared repetition without LevelCompleted", path,
-                           f"outcome={outcome}, {completed} events")
-        if outcome.startswith("failed") and completed:
-            report.add("V1", "failed repetition with LevelCompleted", path,
-                       f"outcome={outcome}, {completed} events")
+    outcome = (summary or {}).get("Outcome") or ""
+    # A cleared repetition ends on the level's end or on a warp. Where the game's
+    # completion signal can legitimately be missing (the recording stops before it),
+    # `completion_miss` gives the severity and the explanation.
+    if outcome == "cleared" and not (completed or counts.get("LevelExited/Warp", 0)):
+        severity, reason = game.completion_miss or ("error", f"outcome={outcome}")
+        report.add("V1", "cleared repetition without LevelCompleted or LevelExited/Warp",
+                   path, reason, severity)
+    if outcome.startswith("failed") and completed:
+        report.add("V1", "failed repetition with LevelCompleted", path,
+                   f"outcome={outcome}, {completed} events")
 
     # --- enemies -----------------------------------------------------------------
     # A defeat that belongs to a visible track sits somewhere inside it -- it is emitted
@@ -317,7 +298,9 @@ def check_invariants(events: pd.DataFrame, repvars: dict, game: Game, summary: d
     defeated = prefix_count("EnemyDefeated")
     if appeared:
         tt = events["trial_type"].astype(str)
-        tracks = events[tt.str.startswith("EnemyOnScreen/")]
+        # An object the player can defeat may live in the projectile table (the
+        # cannonballs of Super Mario Bros. 3): its on-screen row is a ProjectileOnScreen.
+        tracks = events[tt.str.startswith(("EnemyOnScreen/", "ProjectileOnScreen/"))]
         kills = events[tt.str.startswith("EnemyDefeated/")]
         by_species = collections.defaultdict(list)
         for _, t in tracks.iterrows():
@@ -351,7 +334,7 @@ def check_invariants(events: pd.DataFrame, repvars: dict, game: Game, summary: d
     # --- screens -----------------------------------------------------------------
     tt = events["trial_type"].astype(str)
     n_frames = n_frames_of(repvars)
-    alive = _check_screens(events, n_frames, path, report)
+    alive = _check_screens(events, n_frames, path, report, game.completion_lead)
 
     # --- player states -----------------------------------------------------------
     # Recounted straight from the RAM series: one form row per maximal run of a constant
@@ -406,7 +389,7 @@ def check_invariants(events: pd.DataFrame, repvars: dict, game: Game, summary: d
 
 
 def _check_screens(events: pd.DataFrame, n_frames: int, path: str,
-                   report: Report) -> Optional[List[bool]]:
+                   report: Report, completion_lead: int = 0) -> Optional[List[bool]]:
     """The Screen/* rows partition the repetition and agree with the point events.
 
     Returns the per-frame alive mask implied by the Screen rows (None if the rows are
@@ -442,27 +425,37 @@ def _check_screens(events: pd.DataFrame, n_frames: int, path: str,
                    f"deaths at {sorted(died)[:4]}, screens at "
                    f"{sorted(death_starts.tolist())[:4]}")
 
-    # Level end: at most one, present exactly when the level was completed, containing
-    # the LevelCompleted frame.
+    # Level end: at most one. A completed level has one, containing the LevelCompleted
+    # frame or starting at most ``completion_lead`` frames after it. A level left
+    # another way (LevelExited/*) may have one, ending after the exit. Nothing else
+    # ends a level.
     ends = rows[rows["trial_type"] == "Screen/LevelEnd"]
     completed = events[tt == "LevelCompleted"]["frame_start"].astype(int).tolist()
+    exited = events[tt.str.startswith("LevelExited/")]["frame_start"].astype(int).tolist()
     if len(ends) > 1:
         report.add("V1", "more than one Screen/LevelEnd", path, f"{len(ends)} rows")
-    if bool(len(ends)) != bool(completed):
+    if bool(len(ends)) != bool(completed) and not (len(ends) and exited):
         report.add("V1", "Screen/LevelEnd and LevelCompleted disagree", path,
                    f"{len(ends)} LevelEnd screens, {len(completed)} LevelCompleted")
-    elif ends is not None and len(ends) and completed:
+    elif len(ends) and completed:
         a, b = int(ends.iloc[0]["frame_start"]), int(ends.iloc[0]["frame_stop"])
-        if not a <= completed[0] <= b:
+        if not a - completion_lead <= completed[0] <= b:
             report.add("V1", "LevelCompleted outside its Screen/LevelEnd", path,
                        f"completed at {completed[0]}, screen {a}-{b}")
+    elif len(ends) and exited:
+        b = int(ends.iloc[0]["frame_stop"])
+        if exited[0] > b:
+            report.add("V1", "LevelExited after its Screen/LevelEnd", path,
+                       f"exited at {exited[0]}, screen ends at {b}")
 
-    # Pipes: entering a pipe starts a transition.
+    # Pipes: entering a pipe starts a transition, unless the pipe is a warp out of the
+    # level (the pipe entry is then the LevelExited frame, in the Screen/LevelEnd).
     pipes = events[tt == "PipeEntered"]["frame_start"].astype(int).tolist()
     transitions = rows[rows["trial_type"] == "Screen/Transition"]
     spans = list(zip(transitions["frame_start"].astype(int),
                      transitions["frame_stop"].astype(int)))
-    stray = sum(1 for f in pipes if not any(a <= f <= b for a, b in spans))
+    stray = sum(1 for f in pipes
+                if f not in exited and not any(a <= f <= b for a, b in spans))
     if stray:
         report.add("V1", "PipeEntered outside any Screen/Transition", path,
                    f"{stray} of {len(pipes)} pipe entries", "warning")
